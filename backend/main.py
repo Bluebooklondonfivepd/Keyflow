@@ -23,9 +23,7 @@ from engine import PIANO_PROGRAMS, ffmpeg, midi_file, render_audio, render_video
 
 ROOT = Path(os.getenv("DATA_DIR", "data")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
-DEV = os.getenv("KEYFLOW_LOCAL_MODE") == "1"
+SESSION_TTL = 7 * 86400
 MAX_SIZE = 64 * 1024 * 1024
 LINK_SECRET = secrets.token_bytes(32)
 POOL = ThreadPoolExecutor(max_workers=int(os.getenv("KEYFLOW_WORKERS", "1")))
@@ -50,6 +48,8 @@ with db() as con:
     );
     CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner,created);
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS session_issuance (client TEXT NOT NULL, created REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS session_issuance_client ON session_issuance(client,created);
     UPDATE jobs SET status='failed', stage='Interrupted', error='The service restarted. Please retry.', completed=unixepoch()
       WHERE status IN ('waiting','processing');
     """)
@@ -68,7 +68,7 @@ async def reject_oversized_requests(request: Request, call_next):
 
 @app.get("/health")
 def health():
-    return {"ok":True,"localMode":DEV}
+    return {"ok":True}
 
 @app.get("/catalog")
 async def catalog(term: str = Query(min_length=1,max_length=100), limit: int = Query(25,ge=1,le=75)):
@@ -82,34 +82,29 @@ async def catalog(term: str = Query(min_length=1,max_length=100), limit: int = Q
         raise HTTPException(502,"Apple’s catalog is temporarily unavailable.")
 
 @app.post("/session")
-def session():
-    if not DEV:
-        raise HTTPException(404)
+def session(request: Request):
     token = secrets.token_urlsafe(32)
+    now = time.time()
+    client = request.client.host if request.client else "unknown"
     with db() as con:
-        con.execute("DELETE FROM sessions WHERE created < ?", (time.time()-7*86400,))
-        con.execute("INSERT INTO sessions VALUES (?,?)", (token,time.time()))
-    return {"token":token}
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("DELETE FROM sessions WHERE created < ?", (now - SESSION_TTL,))
+        con.execute("DELETE FROM session_issuance WHERE created < ?", (now - 3600,))
+        count = con.execute("SELECT count(*) FROM session_issuance WHERE client=?", (client,)).fetchone()[0]
+        if count >= 20:
+            raise HTTPException(429, "Too many guest sessions. Try again later.")
+        con.execute("INSERT INTO session_issuance VALUES (?,?)", (client, now))
+        con.execute("INSERT INTO sessions VALUES (?,?)", (token, now))
+    return JSONResponse({"token":token}, headers={"Cache-Control":"no-store"})
 
-async def identity(authorization: Annotated[str | None, Header()] = None):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401,"Sign in to use the studio.")
-    token = authorization[7:]
-    if DEV:
+def identity(authorization: Annotated[str | None, Header()] = None):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:]
         with db() as con:
-            row = con.execute("SELECT token FROM sessions WHERE token=? AND created>?", (token,time.time()-7*86400)).fetchone()
+            row = con.execute("SELECT token FROM sessions WHERE token=? AND created>?", (token,time.time()-SESSION_TTL)).fetchone()
         if row:
             return token
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise HTTPException(503,"Supabase authentication needs to be configured.")
-    try:
-        async with httpx.AsyncClient(timeout=7) as client:
-            response = await client.get(SUPABASE_URL+"/auth/v1/user", headers={"apikey":SUPABASE_KEY,"Authorization":authorization})
-            if response.status_code == 200:
-                return str(uuid.UUID(response.json()["id"]))
-    except (httpx.HTTPError, ValueError, KeyError):
-        raise HTTPException(503,"Could not verify your account.")
-    raise HTTPException(401,"Sign in again to continue.")
+    raise HTTPException(401,"Your guest session expired. Try again to start a new session.")
 
 Owner = Annotated[str, Depends(identity)]
 

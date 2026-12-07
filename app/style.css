@@ -32,12 +32,6 @@ p{line-height:1.55}
 .mini-card b{font-size:13px}
 .mini-card p{color:#aaa3bc;font-size:11px;margin:4px 0 10px}
 .mini-card button{display:flex;align-items:center;gap:6px;background:none;border:0;color:#c7a4ff;font-weight:700;font-size:11px;padding:0}
-.profile-button{border:0;border-top:1px solid #292737;width:100%;background:none;display:flex;gap:8px;align-items:center;text-align:left;padding:12px 1px 2px;color:#9f99b1}
-.profile-button>span:nth-child(2){min-width:0;flex:1}
-.profile-button b,.profile-button small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profile-button b{font-size:12px;color:#f0ecfa}
-.profile-button small{font-size:10px;margin-top:3px}
-.avatar{display:grid;place-items:center;border:1px solid #563f78;border-radius:50%;background:linear-gradient(140deg,#473468,#21192f);width:32px;height:32px;color:#e7d7ff;font-weight:700;flex:none}
 .topbar{height:67px;padding:0 34px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #242332;background:#101019}
 .crumb,.top-actions,.inline{display:flex;align-items:center;gap:11px;flex-wrap:wrap}
 .crumb{color:#9b96ad;font-size:13px}
@@ -154,7 +148,7 @@ input[type=checkbox],input[type=range],progress{accent-color:#a16cf9}
 .transport .volume{max-width:70px}
 .studio-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:10px 0}
 .studio-screen .studio-controls{padding:12px}
-.studio-controls label,.auth label,.roll label{display:grid;gap:3px;color:#c5bbd6;font-size:12px}
+.studio-controls label,.roll label{display:grid;gap:3px;color:#c5bbd6;font-size:12px}
 .studio-controls .check{display:flex;align-self:center}
 select,input[type=number],input[type=text],input[type=email],input[type=password],input[type=color]{background:#10101a;border:1px solid #3a334b;color:var(--text);border-radius:6px;min-height:30px;padding:4px 6px;max-width:100%}
 input[type=number]{width:80px}
@@ -165,9 +159,6 @@ input[type=color]{width:48px}
 .pricing{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .price p{display:flex;align-items:center;gap:7px;color:var(--muted)}
 .price svg{color:#be9aff;flex:none}
-.profile-panel{width:min(100%,540px)}
-.auth{display:grid;justify-items:start;gap:12px}
-.auth label,.auth input{width:100%}
 .roll-actions,.roll-fields{padding:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:end}
 .roll-scroll{overflow:auto;height:310px;background:#10101a}
 .roll-grid{position:relative}

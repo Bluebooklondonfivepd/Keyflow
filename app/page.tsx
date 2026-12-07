@@ -1,8 +1,7 @@
 "use client";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
-import {createClient} from "@supabase/supabase-js";
 import {motion} from "framer-motion";
-import {AudioLines, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Download, Film, FolderOpen, Headphones, Heart, Home, Layers, ListMusic, Menu, Music2, Pause, Piano, Play, Plus, Repeat2, Search, SkipBack, Sparkles, Square, Upload, User, Volume2, X} from "lucide-react";
+import {AudioLines, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Download, Film, FolderOpen, Headphones, Heart, Home, Layers, ListMusic, Menu, Music2, Pause, Piano, Play, Plus, Repeat2, Search, SkipBack, Sparkles, Square, Upload, Volume2, X} from "lucide-react";
 import {arrange,demo,defaults,type Note,type Score,type Settings} from "./music";
 import {usePlayer} from "./player";
 import {Visualizer} from "./visualizer";
@@ -10,9 +9,6 @@ import {Editor} from "./roll";
 import {downloadTutorial} from "./tutorial";
 
 const API=(process.env.NEXT_PUBLIC_API_URL||"").replace(/\/$/,"");
-const SUPA_URL=process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPA_KEY=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-const supa=SUPA_URL&&SUPA_KEY?createClient(SUPA_URL,SUPA_KEY):null;
 const suggestions=["Interstellar","Ludovico Einaudi","Billie Eilish","Norah Jones"];
 const instruments=["Grand Piano","Concert Grand","Soft Piano","Bright Piano","Electric Piano","Cinematic Piano"];
 type Song={trackId:number;trackName:string;artistName:string;collectionName?:string;artworkUrl100?:string;previewUrl?:string;trackViewUrl:string;trackTimeMillis:number};
@@ -29,10 +25,12 @@ const featured = [
 const routes=[
   {label:"Home",id:"home",icon:Home},{label:"Explore",id:"explore",icon:Compass},
   {label:"My Tutorials",id:"tutorials",icon:ListMusic},{label:"My Piano Covers",id:"covers",icon:Film},
-  {label:"Upload Song",id:"upload",icon:Upload},{label:"Pricing",id:"pricing",icon:Sparkles},
-  {label:"Profile",id:"profile",icon:User}
+  {label:"Upload Song",id:"upload",icon:Upload},{label:"Pricing",id:"pricing",icon:Sparkles}
 ];
-const pageFromHash=()=>typeof location==="undefined"?"home":location.hash.slice(1)||"home";
+function pageFromHash(){
+  const target=location.hash.slice(1);
+  return routes.some(route=>route.id===target)||["studio","song","about"].includes(target)?target:"home";
+}
 function Logo(){return <div className="brand"><div className="logo"><Piano size={21}/><Sparkles size={12} className="logo-spark"/></div><span>KeyFlow <b>AI</b></span></div>;}
 function AppButton({children,onClick,secondary=false,disabled=false}:{children:React.ReactNode;onClick:()=>void;secondary?:boolean;disabled?:boolean}){return <button className={secondary?"button secondary":"button primary"} onClick={onClick} disabled={disabled}>{children}</button>;}
 
@@ -44,8 +42,8 @@ export default function Page(){
   const [song,setSong]=useState<Song|null>(null),[file,setFile]=useState<File|null>(null),[object,setObject]=useState(""),[fileDuration,setFileDuration]=useState(0),[waveform,setWaveform]=useState<number[]>([]);
   const [rights,setRights]=useState(false),[drag,setDrag]=useState(false),[uploadPercent,setUploadPercent]=useState<number|null>(null);
   const fileInput=useRef<HTMLInputElement>(null);
-  const [session,setSession]=useState<{token:string;id:string;email:string}|null>(null);
-  const [localMode,setLocalMode]=useState(false),[message,setMessage]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[authMode,setAuthMode]=useState("signin");
+  const [message,setMessage]=useState("");
+  const guestRequest=useRef<Promise<string>|null>(null);
   const [projects,setProjects]=useState<Project[]>([]);
   const [exports,setExports]=useState<{id:string;kind:string;title:string}[]>([]);
   const [title,setTitle]=useState("Afterglow"),[project,setProject]=useState(""),[score,setScore]=useState<Score>(demo),[job,setJob]=useState<Job|null>(null);
@@ -56,30 +54,13 @@ export default function Page(){
   const [audio,setAudio]=useState(""),[video,setVideo]=useState(""),[studioTab,setStudioTab]=useState("Tutorial");
   const [presets,setPresets]=useState<{name:string;settings:Settings}[]>([]);
   const afterJob = useRef<"audio"|"video"|"export"|null>(null);
-  const [resetMode,setResetMode]=useState(false);
   const processed=useRef("");
   useEffect(()=>{
     const handler=()=>{setPage(pageFromHash());setMobile(false);};
     handler();window.addEventListener("hashchange",handler);
-    fetch(API+"/health").then(r=>r.json()).then(data=>setLocalMode(data.localMode===true)).catch(()=>{});
     try {setProjects(JSON.parse(localStorage.getItem("keyflow-projects")||"[]"));setPresets(JSON.parse(localStorage.getItem("keyflow-presets")||"[]"));} catch {}
-    const subscription=supa?.auth.onAuthStateChange((event,value)=>{
-      if(event==="PASSWORD_RECOVERY"){setResetMode(true);setPage("profile");location.hash="profile";}
-      if(value)setSession({token:value.access_token,id:value.user.id,email:value.user.email||""});
-      else setSession(null);
-    });
-    return()=>{window.removeEventListener("hashchange",handler);subscription?.data.subscription.unsubscribe();};
+    return()=>window.removeEventListener("hashchange",handler);
   },[]);
-  useEffect(()=>{
-    if(!supa)return;
-    if(!session){setProjects([]);return;}
-    let active=true;
-    void supa.from("projects").select("id,title,score,favorite,created_at,settings").order("created_at",{ascending:false}).then(({data,error})=>{
-      if(active&&data)setProjects(data.map(p=>({id:p.id,title:p.title,score:p.score,favorite:p.favorite,date:p.created_at,settings:p.settings})));
-      if(active&&error)setMessage(error.message);
-    });
-    return()=>{active=false;};
-  },[session]);
   useEffect(()=>{
     if(!file){setObject("");setWaveform([]);setFileDuration(0);return;}
     const url=URL.createObjectURL(file);
@@ -133,18 +114,24 @@ export default function Page(){
   function invalidate(){player.pause();setAudio("");setVideo("");}
   function openDemo(){invalidate();player.seek(0);setProject("");setTitle("Afterglow");setScore(demo);setHistory({past:[],future:[]});setSettings(defaults);setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");}
   async function token(){
-    if(session?.token)return session.token;
-    if(!localMode)throw Error("Sign in to process audio or create exports.");
     const existing=localStorage.getItem("keyflow-token");
     if(existing)return existing;
-    const response=await fetch(API+"/session",{method:"POST"});
-    if(!response.ok)throw Error("Could not start a studio session.");
-    const data=await response.json();localStorage.setItem("keyflow-token",data.token);return data.token as string;
+    guestRequest.current??=(async()=>{
+      const response=await fetch(API+"/session",{method:"POST"});
+      const data=await response.json().catch(()=>null);
+      if(!response.ok||typeof data?.token!=="string"){
+        throw Error(data?.detail||"The processing server could not start a guest session.");
+      }
+      localStorage.setItem("keyflow-token",data.token);
+      return data.token as string;
+    })().finally(()=>{guestRequest.current=null;});
+    return guestRequest.current;
   }
   async function request(path:string, options:RequestInit={}){
-    const response=await fetch(API+path,{...options,headers:{...options.headers,Authorization:"Bearer "+await token()}});
+    const guest=await token();
+    const response=await fetch(API+path,{...options,headers:{...options.headers,Authorization:"Bearer "+guest}});
     if(!response.ok){
-      if(response.status===401&&localMode)localStorage.removeItem("keyflow-token");
+      if(response.status===401&&localStorage.getItem("keyflow-token")===guest)localStorage.removeItem("keyflow-token");
       const data=await response.json().catch(()=>null);
       throw Error(typeof data?.detail==="string"?data.detail:"The studio request failed. Check your connection and try again.");
     }
@@ -152,13 +139,12 @@ export default function Page(){
   }
   const fetchJob=useRef(request);fetchJob.current=request;
   useEffect(()=>{
-    if(!session&&!localMode){setExports([]);return;}
     if(page!=="covers"&&page!=="home")return;
-    if(!session&&!localStorage.getItem("keyflow-token"))return;
+    if(!localStorage.getItem("keyflow-token"))return;
     let active=true;
     void fetchJob.current("/exports").then(r=>r.json()).then(items=>{if(active)setExports(items);}).catch(()=>{if(active)setExports([]);});
     return()=>{active=false;};
-  },[page,session,localMode]);
+  },[page]);
   async function mediaLink(id:string,mode:"inline"|"attachment"){
     const response=await request("/jobs/"+id+"/link?mode="+mode,{method:"POST"});
     const {path}=await response.json();
@@ -219,7 +205,11 @@ export default function Page(){
         xhr.responseType="json";xhr.setRequestHeader("Authorization","Bearer "+auth);
         xhr.upload.onprogress=e=>{if(e.lengthComputable)setUploadPercent(Math.round(e.loaded/e.total*100));};
         xhr.onerror=()=>reject(Error("The upload connection failed."));
-        xhr.onload=()=>xhr.status===202?resolve(xhr.response):reject(Error(xhr.response?.detail||"Upload failed."));
+        xhr.onload=()=>{
+          if(xhr.status===401&&localStorage.getItem("keyflow-token")===auth)localStorage.removeItem("keyflow-token");
+          if(xhr.status===202)resolve(xhr.response);
+          else reject(Error(xhr.response?.detail||"Upload failed."));
+        };
         xhr.send(form);
       });
       setProject(id);setTitle((song?.trackName||file.name.replace(/\.[^.]+$/,"")||"Untitled").slice(0,150));setJob({id:newJob.id,status:"waiting",kind:"transcript",progress:0,stage:"Waiting"});
@@ -243,17 +233,9 @@ export default function Page(){
     }catch(error){setMessage((error as Error).message);}
   }
   async function store(item:Project){
-    if(supa){
-      const auth=session;
-      if(!auth)throw Error("Sign in to save projects to your library.");
-      const {error}=await supa.from("projects").upsert({id:item.id,user_id:auth.id,title:item.title,score:item.score,favorite:item.favorite,settings:item.settings||defaults,created_at:item.date});
-      if(error)throw error;
-    }
-    setProjects(old=>{
-      const next=[item,...old.filter(p=>p.id!==item.id)];
-      if(!supa)localStorage.setItem("keyflow-projects",JSON.stringify(next));
-      return next;
-    });
+    const next=[item,...projects.filter(p=>p.id!==item.id)];
+    localStorage.setItem("keyflow-projects",JSON.stringify(next));
+    setProjects(next);
   }
   async function save(){
     const id=project||crypto.randomUUID();
@@ -264,8 +246,11 @@ export default function Page(){
   }
   async function remove(item:Project){
     if(!confirm("Delete “"+item.title+"” from your library?"))return;
-    if(supa){const {error}=await supa.from("projects").delete().eq("id",item.id);if(error){setMessage(error.message);return;}}
-    setProjects(old=>{const next=old.filter(p=>p.id!==item.id);if(!supa)localStorage.setItem("keyflow-projects",JSON.stringify(next));return next;});
+    try{
+      const next=projects.filter(p=>p.id!==item.id);
+      localStorage.setItem("keyflow-projects",JSON.stringify(next));
+      setProjects(next);
+    }catch(error){setMessage((error as Error).message);}
   }
   function openProject(item:Project){
     invalidate();player.seek(0);setProject(item.id);setTitle(item.title);setScore(item.score);setSettings({...defaults,...item.settings});
@@ -277,17 +262,6 @@ export default function Page(){
   }
   function redo(){
     if(!history.future.length)return;invalidate();setScore(history.future[0]);setHistory({past:[...history.past,score],future:history.future.slice(1)});
-  }
-  async function auth(){
-    if(!supa)return;
-    setMessage("");
-    const redirectTo=window.location.origin;
-    try{
-      if(resetMode){const {error}=await supa.auth.updateUser({password});if(error)throw error;setResetMode(false);setMessage("Password updated.");}
-      else if(authMode==="reset"){const {error}=await supa.auth.resetPasswordForEmail(email,{redirectTo});if(error)throw error;setMessage("Check your inbox for the password reset link.");}
-      else if(authMode==="signup"){const {data,error}=await supa.auth.signUp({email,password,options:{emailRedirectTo:redirectTo}});if(error)throw error;if(!data.session)setMessage("Check your inbox to confirm your account.");}
-      else {const {error}=await supa.auth.signInWithPassword({email,password});if(error)throw error;}
-    }catch(error){setMessage((error as Error).message);}
   }
   function setVisual<K extends keyof Settings>(key:K,value:Settings[K]){
     if(key==="instrument")invalidate();
@@ -325,10 +299,10 @@ export default function Page(){
       <div className="nav-group"><div className="nav-caption">WORKSPACE</div>{routes.slice(0,5).map(({label,id,icon:Icon})=><button key={id} className={"nav-item "+(page===id?"active":"")} onClick={()=>navigate(id)}><Icon size={18}/><span>{label}</span>{id==="upload"&&<Plus size={14} className="nav-plus"/>}</button>)}</div>
       <div className="nav-group secondary-nav"><div className="nav-caption">PREFERENCES</div>{routes.slice(5).map(({label,id,icon:Icon})=><button key={id} className={"nav-item "+(page===id?"active":"")} onClick={()=>navigate(id)}><Icon size={18}/><span>{label}</span></button>)}</div>
       <div className="sidebar-bottom"><div className="mini-card"><div className="mini-icon"><Sparkles size={15}/></div><b>Make it yours</b><p>Build your own piano arrangement from a recording.</p><button onClick={()=>{setSong(null);navigate("upload");}}>Open studio <ArrowRight size={14}/></button></div>
-      <button className="profile-button" onClick={()=>navigate("profile")}><span className="avatar">{session?.email[0]?.toUpperCase()||"K"}</span><span><b>{session?session.email.split("@")[0]:"Guest musician"}</b><small>{session?"My account":"Personal workspace"}</small></span><ChevronDown size={14}/></button></div>
+</div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><div className="crumb"><button className="icon mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={21}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{activeRoute?.label|| (page==="song"?"Song details":"Piano Studio")}</strong></div><div className="top-actions"><button className="icon help" title="About KeyFlow" aria-label="About KeyFlow" onClick={()=>navigate("about")}><CircleHelp size={19}/></button><AppButton onClick={()=>{setSong(null);navigate("upload");}} secondary><Plus size={16}/> New project</AppButton><button className="avatar top-avatar" onClick={()=>navigate("profile")} aria-label="Profile">{session?.email[0]?.toUpperCase()||"K"}</button></div></header>
+      <header className="topbar"><div className="crumb"><button className="icon mobile-menu" aria-label="Open navigation" onClick={()=>setMobile(true)}><Menu size={21}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{activeRoute?.label|| (page==="song"?"Song details":"Piano Studio")}</strong></div><div className="top-actions"><button className="icon help" title="About KeyFlow" aria-label="About KeyFlow" onClick={()=>navigate("about")}><CircleHelp size={19}/></button><AppButton onClick={()=>{setSong(null);navigate("upload");}} secondary><Plus size={16}/> New project</AppButton></div></header>
       <main>
         {message&&<div className="notice" role="status"><span>{message}</span><button className="icon" onClick={()=>setMessage("")} aria-label="Dismiss message"><X size={16}/></button></div>}
         {page==="home"&&<>
@@ -409,11 +383,7 @@ export default function Page(){
 
         {page==="pricing"&&<section className="inner"><div className="page-head"><div className="eyebrow"><Sparkles size={14}/> PLANS</div><h1>KeyFlow plans</h1><p>Pro and Premium are planned. Checkout is currently unavailable.</p></div><div className="pricing">{[["Free","Studio preview","Piano tutorial player","MIDI and audio exports"],["Pro","Planned","Expanded transcription allowance","More audio and video processing"],["Premium","Planned","Higher processing allowances","Priority rendering"]].map(([plan,status,a,b])=><div className="panel price" key={plan}><h2>{plan}</h2><b>{status}</b><p><Check size={17}/>{a}</p><p><Check size={17}/>{b}</p>{plan==="Free"&&<AppButton onClick={openDemo}>Try the studio <ArrowRight size={15}/></AppButton>}</div>)}</div></section>}
 
-        {page==="profile"&&<section className="inner"><div className="page-head"><div className="eyebrow"><User size={14}/> ACCOUNT</div><h1>{resetMode?"Set a new password":"Your profile"}</h1></div><div className="panel profile-panel">
-          {!supa?<><h2>{localMode?"Local studio session":"Guest musician"}</h2><p className="muted">Account sign-in becomes available when Supabase is configured. Guest tutorials are saved in this browser.</p></>:session&&!resetMode?<><h2>{session.email}</h2><AppButton secondary onClick={()=>void supa.auth.signOut().then(({error})=>{if(error)setMessage(error.message);else{location.assign("/");}})}>Sign out</AppButton></>:<form className="auth" onSubmit={e=>{e.preventDefault();void auth();}}><h2>{resetMode?"New password":authMode==="signup"?"Create an account":authMode==="reset"?"Reset password":"Sign in"}</h2>{!resetMode&&<label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>}
-          {(authMode!=="reset"||resetMode)&&<label>Password<input type="password" minLength={6} required value={password} onChange={e=>setPassword(e.target.value)}/></label>}<button type="submit" className="button primary">Continue <ArrowRight size={16}/></button>{!resetMode&&<><div className="inline"><button type="button" className="text-button" onClick={()=>setAuthMode(authMode==="signin"?"signup":"signin")}>{authMode==="signin"?"Create account":"Sign in"}</button><button type="button" className="text-button" onClick={()=>setAuthMode("reset")}>Forgot password</button></div>{process.env.NEXT_PUBLIC_GOOGLE_AUTH==="1"&&<button type="button" className="button secondary" onClick={()=>void supa.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin}}).then(({error})=>{if(error)setMessage(error.message);})}>Continue with Google</button>}</>}</form>}
-        </div></section>}
-        {page==="about"&&<section className="inner"><div className="page-head"><h1>About KeyFlow</h1></div><div className="panel"><h2>Recordings and rights</h2><p>Apple Music provides promotional previews for discovery. Upload only recordings you have permission to process. A generated cover or MIDI may still require permission to distribute.</p><h2>Temporary files</h2><p>Source audio is deleted after processing. Export files expire after 24 hours. Save arrangements to your library so you can render them again.</p></div></section>}
+        {page==="about"&&<section className="inner"><div className="page-head"><h1>About KeyFlow</h1></div><div className="panel"><h2>Recordings and rights</h2><p>Apple Music provides promotional previews for discovery. Upload only recordings you have permission to process. A generated cover or MIDI may still require permission to distribute.</p><h2>Temporary files</h2><p>Source audio is deleted after processing. Export files expire after 24 hours. Tutorials are saved in this browser. Save an arrangement to render it again later.</p></div></section>}
         <footer><span>© {new Date().getFullYear()} KeyFlow AI</span><button className="text-button" onClick={()=>navigate("about")}>Audio rights &amp; privacy</button></footer>
       </main>
     </div>
