@@ -9,4 +9,4 @@ USER keyflow
 ENV DATA_DIR=/data
 ENV SOUNDFONT=/usr/share/sounds/sf2/FluidR3_GM.sf2
 EXPOSE 8080
-CMD ["uvicorn","main:app","--host","0.0.0.0","--port","8080"]
+CMD ["uvicorn","main:app","--host","0.0.0.0","--port","8080","--no-access-log"]

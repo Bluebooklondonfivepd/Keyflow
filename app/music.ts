@@ -13,8 +13,9 @@ export const demo: Score = {bpm:96,key:"A minor",duration:40,notes:Array.from({l
 }).flat().sort((a,b)=>a.start-b.start)};
 export function arrange(notes:Note[], difficulty:string, hand:string) {
   const candidates=notes.filter(n=>hand==="both"||n.hand===hand).sort((a,b)=>a.start-b.start);
-  if (difficulty==="Original"||difficulty==="Advanced") return candidates;
-  const time = difficulty==="Beginner" ? .16 : .09;
+  if (difficulty==="Original") return candidates;
+  const time = difficulty==="Beginner" ? .16 : difficulty==="Intermediate" ? .09 : .05;
+  const limit = difficulty==="Beginner" ? 1 : difficulty==="Intermediate" ? 3 : 5;
   const buckets = new Map<string,Note[]>();
   for (const note of candidates) {
     const id=note.hand+Math.round(note.start/time);
@@ -22,6 +23,6 @@ export function arrange(notes:Note[], difficulty:string, hand:string) {
     group.push(note);
     buckets.set(id,group);
   }
-  return [...buckets.values()].flatMap(group=>group.sort((a,b)=>a.hand==="right"?b.pitch-a.pitch:a.pitch-b.pitch).slice(0,difficulty==="Beginner"?1:3))
+  return [...buckets.values()].flatMap(group=>group.sort((a,b)=>a.hand==="right"?b.pitch-a.pitch:a.pitch-b.pitch).slice(0,limit))
     .map(n=>difficulty==="Beginner"?{...n,start:n.start*1.2,end:n.end*1.2}:n).sort((a,b)=>a.start-b.start);
 }
