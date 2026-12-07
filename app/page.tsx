@@ -14,6 +14,25 @@ const instruments=["Grand Piano","Concert Grand","Soft Piano","Bright Piano","El
 type Song={trackId:number;trackName:string;artistName:string;collectionName?:string;artworkUrl100?:string;previewUrl?:string;trackViewUrl:string;trackTimeMillis:number};
 type Job={id:string;kind:string;status:string;progress:number;stage:string;error?:string;payload?:Score};
 type Project={id:string;title:string;score:Score;favorite:boolean;date:string;settings?:Settings};
+async function catalogResults(url:string,signal:AbortSignal):Promise<Song[]>{
+  const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
+  if(!response.ok)throw Error("Catalog request failed");
+  const data=await response.json();
+  if(!Array.isArray(data.results))throw Error("Invalid catalog response");
+  return data.results.filter((item:Song)=>item?.trackId&&item?.trackViewUrl);
+}
+async function searchCatalog(term:string,limit:number,signal:AbortSignal){
+  const query=new URLSearchParams({term,limit:String(limit)});
+  try{
+    return await catalogResults("/catalog?"+query,signal);
+  }catch{
+    signal.throwIfAborted();
+    query.set("media","music");
+    query.set("entity","song");
+    query.set("country","US");
+    return catalogResults("https://itunes.apple.com/search?"+query,signal);
+  }
+}
 const ready = (status:string)=>["completed","failed","cancelled"].includes(status);
 const formatTime=(seconds:number)=>Number.isFinite(seconds)?Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0"):"0:00";
 const featured = [
@@ -38,6 +57,7 @@ export default function Page(){
   const [page,setPage]=useState("home"),[mobile,setMobile]=useState(false);
   const navigate=useCallback((target:string)=>{location.hash=target;setPage(target);setMobile(false);window.scrollTo(0,0);},[]);
   const [term,setTerm]=useState(""),[query,setQuery]=useState(""),[limit,setLimit]=useState(25),[visible,setVisible]=useState(12);
+  const [searchAttempt,setSearchAttempt]=useState(0);
   const [results,setResults]=useState<Song[]>([]),[pending,setPending]=useState(false),[searchError,setSearchError]=useState("");
   const [song,setSong]=useState<Song|null>(null),[file,setFile]=useState<File|null>(null),[object,setObject]=useState(""),[fileDuration,setFileDuration]=useState(0),[waveform,setWaveform]=useState<number[]>([]);
   const [rights,setRights]=useState(false),[drag,setDrag]=useState(false),[uploadPercent,setUploadPercent]=useState<number|null>(null);
@@ -83,25 +103,28 @@ export default function Page(){
     return()=>{current=false;URL.revokeObjectURL(url);};
   },[file]);
   useEffect(()=>{
-    if(page!=="explore"||query.length<2)return;
+    if(page!=="explore"||query.length<2){setPending(false);return;}
     const control=new AbortController();
     const timeout=window.setTimeout(async()=>{
       setPending(true);setSearchError("");
       try{
-        const response=await fetch("/catalog?"+new URLSearchParams({term:query,limit:String(limit)}),{signal:control.signal});
-        if(!response.ok)throw Error("Apple’s catalog is temporarily unavailable. Try searching again.");
-        const data=await response.json();
-        setResults((data.results||[]).filter((item:Song)=>item.trackId&&item.trackViewUrl));
-      }catch(error){if(!control.signal.aborted){setResults([]);setSearchError((error as Error).message);}}
+        const songs=await searchCatalog(query,limit,control.signal);
+        if(!control.signal.aborted)setResults(songs);
+      }catch{
+        if(!control.signal.aborted){
+          setResults([]);
+          setSearchError("Apple’s catalog is temporarily unavailable. Try searching again.");
+        }
+      }
       finally{if(!control.signal.aborted)setPending(false);}
     },320);
     return()=>{window.clearTimeout(timeout);control.abort();};
-  },[page,query,limit]);
+  },[page,query,limit,searchAttempt]);
 
   function search(value:string){
     const clean=value.trim();
     if(clean.length<2)return;
-    setTerm(clean);setQuery(clean);setLimit(25);setVisible(12);navigate("explore");
+    setTerm(clean);setQuery(clean);setLimit(25);setVisible(12);setSearchAttempt(attempt=>attempt+1);navigate("explore");
   }
   const arranged=useMemo(()=>arrange(score.notes,difficulty,hand),[score,difficulty,hand]);
   const studioDuration=useMemo(()=>arranged.reduce((end,n)=>Math.max(end,n.end),1)+1.5,[arranged]);
