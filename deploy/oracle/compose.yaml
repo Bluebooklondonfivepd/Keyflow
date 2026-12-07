@@ -1,0 +1,37 @@
+services:
+  api:
+    build: ../../backend
+    restart: unless-stopped
+    environment:
+      APP_ORIGINS: ${STUDIO_ORIGIN:?Set STUDIO_ORIGIN to the Cloudflare website origin}
+      FORWARDED_ALLOW_IPS: 172.29.248.2
+      KEYFLOW_WORKERS: "1"
+      KEYFLOW_MODEL_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    volumes:
+      - api-data:/data
+    networks:
+      - processing
+  https:
+    image: caddy:2.11
+    restart: unless-stopped
+    environment:
+      API_ADDRESS: ${API_ADDRESS:?Set API_ADDRESS to the VM's public IP or DNS name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks:
+      processing:
+        ipv4_address: 172.29.248.2
+volumes:
+  api-data:
+  certificates:
+networks:
+  processing:
+    ipam:
+      config:
+        - subnet: 172.29.248.0/24

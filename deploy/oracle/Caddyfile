@@ -1,0 +1,13 @@
+{$API_ADDRESS} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+
+	request_body {
+		max_size 68157440
+	}
+	reverse_proxy api:8080
+}

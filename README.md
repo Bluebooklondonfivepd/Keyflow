@@ -21,6 +21,8 @@ Try the bundled original composition, Afterglow, from the homepage. For transcri
 
 ## Deploy with Cloudflare
 
+[Oracle Always Free VM setup](deploy/oracle/README.md) includes Docker Compose and HTTPS for the processing backend.
+
 1. Deploy [backend/Dockerfile](backend/Dockerfile) to a Linux container host with CPU, memory, and a writable persistent volume at `/data`. Build with `docker build -t keyflow-api backend`. Expose port 8080 behind HTTPS. Set `APP_ORIGINS` to the exact HTTPS frontend origin and begin with one service replica and `KEYFLOW_WORKERS=1`. Give the public ingress a request size limit slightly above 64 MB, per-client rate limits, and sufficient processing capacity. If using a reverse proxy, configure Uvicorn's `FORWARDED_ALLOW_IPS` to trust only your proxy addresses so guest session limits apply per visitor.
 2. In Cloudflare **Workers & Pages**, import the GitHub repository as a **Worker**. Use the repository root, build command `npm run build`, and deploy command `npx wrangler deploy`. Set the build variable `NEXT_PUBLIC_API_URL` to the backend HTTPS origin. See [.env.example](.env.example).
 3. Deploy and try an upload and export in a fresh browser on the final studio domain.
