@@ -1,0 +1,11 @@
+.env*
+!.env.example
+.next/
+out/
+node_modules/
+.wrangler/
+.venv/
+__pycache__/
+*.tsbuildinfo
+next-env.d.ts
+data/
