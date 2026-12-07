@@ -117,6 +117,7 @@ export default function Page(){
   const [projects,setProjects]=useState<Project[]>([]);
   const [exports,setExports]=useState<{id:string;kind:string;title:string}[]>([]);
   const [publicScore,setPublicScore]=useState<PublicScore|null>(null);
+  const [processingCheck,setProcessingCheck]=useState(0);
   const [renderService,setRenderService]=useState<"unknown"|"online"|"offline">("unknown");
   const [loadingPiece,setLoadingPiece]=useState<string|null>(null);
   const scoreChoices=useMemo(()=>matchingPublicScores(query),[query]);
@@ -139,12 +140,12 @@ export default function Page(){
     if(page!=="studio"&&page!=="upload")return;
     const control=new AbortController();
     const signal=AbortSignal.any([control.signal,AbortSignal.timeout(4000)]);
-    void fetch(API+"/health",{signal})
+    void fetch(API+"/health",{signal,cache:"no-store"})
       .then(async response=>response.ok&&(await response.json()).ok===true)
       .then(online=>{if(!control.signal.aborted)setRenderService(online?"online":"offline");})
       .catch(()=>{if(!control.signal.aborted)setRenderService("offline");});
     return()=>control.abort();
-  },[page]);
+  },[page,processingCheck]);
   useEffect(()=>{
     if(!file){setObject("");setWaveform([]);setFileDuration(0);return;}
     const url=URL.createObjectURL(file);
@@ -303,7 +304,7 @@ export default function Page(){
   }
   const busy=uploadPercent!==null||!!(job&&!ready(job.status));
   async function upload(){
-    if(!file||!rights||busy)return;
+    if(!file||!rights||busy||renderService==="offline")return;
     setMessage("");setUploadPercent(0);
     try{
       const auth=await token(), id=crypto.randomUUID();
@@ -326,7 +327,7 @@ export default function Page(){
     finally{setUploadPercent(null);}
   }
   async function createExport(kind:string,purpose:"audio"|"video"|"export",silent=false){
-    if(busy||!arranged.length)return;
+    if(busy||!arranged.length||renderService==="offline")return;
     setMessage("");
     const id=project||crypto.randomUUID();setProject(id);
     try{
@@ -448,11 +449,12 @@ export default function Page(){
           {song.previewUrl&&<div className="panel"><h2>Promotional preview</h2><p className="muted">Preview provided by Apple Music. Full recordings require a separate upload that you have permission to use.</p><audio controls preload="none" src={song.previewUrl}/></div>}</>:<div className="panel"><h2>Choose a song in Explore</h2><AppButton onClick={()=>navigate("explore")}>Explore songs</AppButton></div>}</section>}
 
         {page==="upload"&&<section className="inner"><div className="page-head"><div className="eyebrow"><Upload size={14}/> AUDIO TRANSCRIPTION</div><h1>Upload a song</h1><p>{song?"Upload a recording of “"+song.trackName+"” that you have permission to process.":"Turn your own recording into editable piano notes and a falling-note tutorial."}</p></div>
+          {renderService==="offline"&&<div className="notice" role="status"><p>{API?"The audio processing server is currently unreachable.":"Audio uploads are unavailable until the processing server is connected."} You can still open a playable score in Explore.</p><div className="inline"><AppButton secondary onClick={()=>setProcessingCheck(count=>count+1)}>Retry connection</AppButton><AppButton secondary onClick={()=>navigate("explore")}>Explore scores</AppButton></div></div>}
           <input ref={fileInput} type="file" hidden accept=".mp3,.wav,.m4a,.flac" onChange={e=>{chooseFile(e.target.files?.[0]);e.target.value="";}}/>
           <div className={"drop panel "+(drag?"drag":"")} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);chooseFile(e.dataTransfer.files[0]);}}>
             {file?<><div className="upload-icon"><AudioLines/></div><h2>{file.name}</h2><p>{(file.size/1024/1024).toFixed(2)} MB · {file.name.split(".").pop()?.toUpperCase()}{fileDuration?" · "+formatTime(fileDuration):""}</p>{waveform.length>0&&<div className="waveform" aria-label="Recording waveform">{waveform.map((amp,i)=><i key={i} style={{height:Math.max(3,amp*70)}}/>)}</div>}<audio src={object} controls onLoadedMetadata={e=>setFileDuration(e.currentTarget.duration)}/><div className="inline"><AppButton secondary onClick={()=>fileInput.current?.click()} disabled={busy}>Replace file</AppButton><AppButton secondary onClick={()=>{setFile(null);setRights(false);}} disabled={busy}>Remove</AppButton></div></>:<><div className="upload-icon"><Upload/></div><h2>Drag and drop your audio here</h2><p>MP3, WAV, M4A or FLAC · Up to 64 MB and 15 minutes</p><AppButton onClick={()=>fileInput.current?.click()}><Plus size={17}/> Browse files</AppButton></>}
           </div>
-          {file&&<div className="panel"><label className="check"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/> I have permission to process this recording.</label><p className="muted">Source audio is deleted after processing. Temporary processing artifacts and export files expire after 24 hours.</p><AppButton onClick={()=>void upload()} disabled={!rights||busy}><Sparkles size={17}/> Generate Tutorial</AppButton>{uploadPercent!==null&&<div className="upload-progress"><progress value={uploadPercent} max={100}/> Uploading {uploadPercent}%</div>}</div>}
+          {file&&<div className="panel"><label className="check"><input type="checkbox" checked={rights} onChange={e=>setRights(e.target.checked)}/> I have permission to process this recording.</label><p className="muted">Source audio is deleted after processing. Temporary processing artifacts and export files expire after 24 hours.</p><AppButton onClick={()=>void upload()} disabled={!rights||busy||renderService==="offline"}><Sparkles size={17}/> Generate Tutorial</AppButton>{uploadPercent!==null&&<div className="upload-progress"><progress value={uploadPercent} max={100}/> Uploading {uploadPercent}%</div>}</div>}
           {job?.kind==="transcript"&&jobPanel}
         </section>}
 
@@ -480,8 +482,8 @@ export default function Page(){
             <label className="check"><input type="checkbox" checked={settings.labels} onChange={e=>setVisual("labels",e.target.checked)}/> Note labels</label><label className="check"><input type="checkbox" checked={settings.branding} onChange={e=>setVisual("branding",e.target.checked)}/> Branding</label><label className="check"><input type="checkbox" checked={settings.zoomed} onChange={e=>setVisual("zoomed",e.target.checked)}/> Zoom keyboard</label>
             <label>Presets<select value="" onChange={e=>{const preset=presets[+e.target.value];if(e.target.value&&preset){invalidate();setSettings({...defaults,...preset.settings});}}}><option value="">Load preset</option>{presets.map((p,i)=><option value={i} key={i}>{p.name}</option>)}</select></label>
             <AppButton secondary onClick={()=>{const name=prompt("Preset name");if(name?.trim()){const next=[...presets,{name:name.trim(),settings}];setPresets(next);localStorage.setItem("keyflow-presets",JSON.stringify(next));}}}>Save preset</AppButton></div>
-            <div className="inline export-actions">{studioTab==="Piano cover"?<><AppButton onClick={()=>void createExport("wav","audio")} disabled={busy}><Headphones size={16}/> Preview piano audio</AppButton><AppButton secondary onClick={()=>void createExport("mp4","video")} disabled={busy}><Film size={16}/> Render cover video</AppButton></>:<>
-            <AppButton onClick={()=>void createExport("mp4","video")} disabled={busy}><Film size={16}/> Piano cover MP4</AppButton><AppButton secondary onClick={()=>downloadTutorial(arranged,settings,title)} disabled={!arranged.length}>Interactive tutorial</AppButton><AppButton secondary onClick={()=>void createExport("mp4","video",true)} disabled={busy}>Silent tutorial MP4</AppButton><AppButton secondary onClick={()=>void createExport("mid","export")} disabled={busy}>MIDI</AppButton><AppButton secondary onClick={()=>void createExport("wav","export")} disabled={busy}>WAV</AppButton><AppButton secondary onClick={()=>void createExport("mp3","export")} disabled={busy}>MP3</AppButton></>}</div>
+            <div className="inline export-actions">{studioTab==="Piano cover"?<><AppButton onClick={()=>void createExport("wav","audio")} disabled={busy||renderService==="offline"}><Headphones size={16}/> Preview piano audio</AppButton><AppButton secondary onClick={()=>void createExport("mp4","video")} disabled={busy||renderService==="offline"}><Film size={16}/> Render cover video</AppButton></>:<>
+            <AppButton onClick={()=>void createExport("mp4","video")} disabled={busy||renderService==="offline"}><Film size={16}/> Piano cover MP4</AppButton><AppButton secondary onClick={()=>downloadTutorial(arranged,settings,title)} disabled={!arranged.length}>Interactive tutorial</AppButton><AppButton secondary onClick={()=>void createExport("mp4","video",true)} disabled={busy||renderService==="offline"}>Silent tutorial MP4</AppButton><AppButton secondary onClick={()=>void createExport("mid","export")} disabled={busy||renderService==="offline"}>MIDI</AppButton><AppButton secondary onClick={()=>void createExport("wav","export")} disabled={busy||renderService==="offline"}>WAV</AppButton><AppButton secondary onClick={()=>void createExport("mp3","export")} disabled={busy||renderService==="offline"}>MP3</AppButton></>}</div>
             {audio&&<div className="media-preview"><p>Generated piano performance</p><audio controls src={audio}/></div>}{video&&<video className="video" controls src={video}/>}
           </div>}
           {job&&jobPanel}

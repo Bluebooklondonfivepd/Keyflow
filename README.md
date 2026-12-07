@@ -27,6 +27,8 @@ Try the bundled original composition, Afterglow, from the homepage. For transcri
 
 Cloudflare serves the static Next.js frontend and proxies Apple discovery at `/catalog`. If the proxy fails, the browser tries Apple directly. MusicBrainz supplies recording metadata when Apple fails or returns no matches. Basic Pitch inference, FluidSynth and FFmpeg run in the Linux container. Use a licensed SoundFont and verify its redistribution terms before packaging a replacement. The bundled deployment configuration uses Debian's FluidR3 GM package.
 
+If the upload screen says the processing server is unavailable, open `/health` on the backend hostname. It should return `{"ok":true}`. Use that backend origin for `NEXT_PUBLIC_API_URL` in the Cloudflare build settings, set `APP_ORIGINS` on the backend to the studio origin, then redeploy. The public Worker URL by itself serves the website and catalog search.
+
 ## Playable scores in Explore
 
 Search for Für Elise, Gymnopédie No. 1, or Prelude in C major to open an editable tutorial without audio. Each piece includes the original MIDI and a ready-to-download 540p MP4 cover with synthesized piano. Custom exports use the processing service. Catalog-only entries need a recording you have permission to process.
