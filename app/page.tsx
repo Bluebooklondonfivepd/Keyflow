@@ -7,30 +7,80 @@ import {usePlayer} from "./player";
 import {Visualizer} from "./visualizer";
 import {Editor} from "./roll";
 import {downloadTutorial} from "./tutorial";
+import {matchingPublicScores,publicScoresForTitle,type PublicScore} from "./score-library";
 
 const API=(process.env.NEXT_PUBLIC_API_URL||"").replace(/\/$/,"");
 const suggestions=["Interstellar","Ludovico Einaudi","Billie Eilish","Norah Jones"];
 const instruments=["Grand Piano","Concert Grand","Soft Piano","Bright Piano","Electric Piano","Cinematic Piano"];
-type Song={trackId:number;trackName:string;artistName:string;collectionName?:string;artworkUrl100?:string;previewUrl?:string;trackViewUrl:string;trackTimeMillis:number};
+type Song={provider:"apple"|"musicbrainz";trackId:number|string;trackName:string;artistName:string;collectionName?:string;artworkUrl100?:string;previewUrl?:string;trackViewUrl:string;trackTimeMillis?:number};
 type Job={id:string;kind:string;status:string;progress:number;stage:string;error?:string;payload?:Score};
 type Project={id:string;title:string;score:Score;favorite:boolean;date:string;settings?:Settings};
-async function catalogResults(url:string,signal:AbortSignal):Promise<Song[]>{
+async function catalogResponse(url:string,signal:AbortSignal){
   const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
   if(!response.ok)throw Error("Catalog request failed");
-  const data=await response.json();
-  if(!Array.isArray(data.results))throw Error("Invalid catalog response");
-  return data.results.filter((item:Song)=>item?.trackId&&item?.trackViewUrl);
+  return response.json();
 }
+async function appleResults(url:string,signal:AbortSignal):Promise<Song[]>{
+  const data=await catalogResponse(url,signal);
+  if(!Array.isArray(data.results))throw Error("Invalid Apple catalog response");
+  return data.results
+    .filter((item:Song)=>item?.trackId&&item?.trackViewUrl)
+    .map((item:Song)=>({...item,provider:"apple"}));
+}
+
+type Recording = {
+  id:string;
+  title:string;
+  length?:number;
+  releases?:{title:string}[];
+  "artist-credit"?:{name:string;joinphrase?:string}[];
+};
+let lastMusicBrainzRequest=0;
+async function musicBrainzResults(term:string,limit:number,signal:AbortSignal):Promise<Song[]>{
+  const delay=1100-(Date.now()-lastMusicBrainzRequest);
+  if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
+  signal.throwIfAborted();
+  lastMusicBrainzRequest=Date.now();
+  const escaped=term.replace(/[+!(){}\[\]^"~*?:\\/&|\-]/g,"\\$&");
+  const params=new URLSearchParams({query:escaped,limit:String(limit),fmt:"json"});
+  const data=await catalogResponse("https://musicbrainz.org/ws/2/recording?"+params,signal);
+  if(!Array.isArray(data.recordings))throw Error("Invalid MusicBrainz catalog response");
+  return data.recordings
+    .filter((recording:Recording)=>recording?.title&&/^[0-9a-f-]{36}$/i.test(recording.id))
+    .map((recording:Recording)=>({
+      provider:"musicbrainz",
+      trackId:recording.id,
+      trackName:recording.title,
+      artistName:recording["artist-credit"]?.map(credit=>credit.name+(credit.joinphrase||"")).join("")||"Unknown artist",
+      collectionName:recording.releases?.[0]?.title,
+      trackViewUrl:"https://musicbrainz.org/recording/"+recording.id,
+      trackTimeMillis:recording.length
+    }));
+}
+
 async function searchCatalog(term:string,limit:number,signal:AbortSignal){
   const query=new URLSearchParams({term,limit:String(limit)});
+  let apple:Song[]|undefined;
   try{
-    return await catalogResults("/catalog?"+query,signal);
+    apple=await appleResults("/catalog?"+query,signal);
   }catch{
     signal.throwIfAborted();
     query.set("media","music");
     query.set("entity","song");
     query.set("country","US");
-    return catalogResults("https://itunes.apple.com/search?"+query,signal);
+    try{
+      apple=await appleResults("https://itunes.apple.com/search?"+query,signal);
+    }catch{
+      signal.throwIfAborted();
+    }
+  }
+  if(apple?.length)return apple;
+  try{
+    return await musicBrainzResults(term,limit,signal);
+  }catch(error){
+    signal.throwIfAborted();
+    if(apple)return apple;
+    throw error;
   }
 }
 const ready = (status:string)=>["completed","failed","cancelled"].includes(status);
@@ -66,6 +116,10 @@ export default function Page(){
   const guestRequest=useRef<Promise<string>|null>(null);
   const [projects,setProjects]=useState<Project[]>([]);
   const [exports,setExports]=useState<{id:string;kind:string;title:string}[]>([]);
+  const [publicScore,setPublicScore]=useState<PublicScore|null>(null);
+  const [renderService,setRenderService]=useState<"unknown"|"online"|"offline">("unknown");
+  const [loadingPiece,setLoadingPiece]=useState<string|null>(null);
+  const scoreChoices=useMemo(()=>matchingPublicScores(query),[query]);
   const [title,setTitle]=useState("Afterglow"),[project,setProject]=useState(""),[score,setScore]=useState<Score>(demo),[job,setJob]=useState<Job|null>(null);
   const jobId=job?.id, jobStatus=job?.status;
   const [settings,setSettings]=useState<Settings>(defaults),[difficulty,setDifficulty]=useState("Original"),[hand,setHand]=useState("both");
@@ -81,6 +135,16 @@ export default function Page(){
     try {setProjects(JSON.parse(localStorage.getItem("keyflow-projects")||"[]"));setPresets(JSON.parse(localStorage.getItem("keyflow-presets")||"[]"));} catch {}
     return()=>window.removeEventListener("hashchange",handler);
   },[]);
+  useEffect(()=>{
+    if(page!=="studio"&&page!=="upload")return;
+    const control=new AbortController();
+    const signal=AbortSignal.any([control.signal,AbortSignal.timeout(4000)]);
+    void fetch(API+"/health",{signal})
+      .then(async response=>response.ok&&(await response.json()).ok===true)
+      .then(online=>{if(!control.signal.aborted)setRenderService(online?"online":"offline");})
+      .catch(()=>{if(!control.signal.aborted)setRenderService("offline");});
+    return()=>control.abort();
+  },[page]);
   useEffect(()=>{
     if(!file){setObject("");setWaveform([]);setFileDuration(0);return;}
     const url=URL.createObjectURL(file);
@@ -113,7 +177,7 @@ export default function Page(){
       }catch{
         if(!control.signal.aborted){
           setResults([]);
-          setSearchError("Apple’s catalog is temporarily unavailable. Try searching again.");
+          setSearchError("Music catalogs are temporarily unavailable. Try searching again.");
         }
       }
       finally{if(!control.signal.aborted)setPending(false);}
@@ -135,7 +199,29 @@ export default function Page(){
     if(page!=="studio"&&player.playing)player.pause();
   },[page,homePlayer.playing,homePlayer.pause,player.playing,player.pause]);
   function invalidate(){player.pause();setAudio("");setVideo("");}
-  function openDemo(){invalidate();player.seek(0);setProject("");setTitle("Afterglow");setScore(demo);setHistory({past:[],future:[]});setSettings(defaults);setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");}
+  function openDemo(){setPublicScore(null);invalidate();player.seek(0);setProject("");setTitle("Afterglow");setScore(demo);setHistory({past:[],future:[]});setSettings(defaults);setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");}
+  async function openPublicScore(piece:PublicScore){
+    setLoadingPiece(piece.id);
+    setMessage("");
+    try{
+      const response=await fetch("/scores/"+piece.id+".json");
+      if(!response.ok)throw Error("The score could not be opened. Try again.");
+      const arrangement:Score=await response.json();
+      invalidate();
+      player.seek(0);
+      setProject("");
+      setPublicScore(piece);
+      setTitle(piece.title);
+      setScore(arrangement);
+      setHistory({past:[],future:[]});
+      setSettings({...defaults,title:piece.title,artist:piece.composer});
+      setDifficulty("Original");
+      setHand("both");
+      setStudioTab("Tutorial");
+      navigate("studio");
+    }catch(error){setMessage((error as Error).message);}
+    finally{setLoadingPiece(null);}
+  }
   async function token(){
     const existing=localStorage.getItem("keyflow-token");
     if(existing)return existing;
@@ -143,7 +229,7 @@ export default function Page(){
       const response=await fetch(API+"/session",{method:"POST"});
       const data=await response.json().catch(()=>null);
       if(!response.ok||typeof data?.token!=="string"){
-        throw Error(data?.detail||"The processing server could not start a guest session.");
+        throw Error(data?.detail||"The audio and video processing server is unavailable.");
       }
       localStorage.setItem("keyflow-token",data.token);
       return data.token as string;
@@ -190,7 +276,7 @@ export default function Page(){
   const handled=useRef<(j:Job)=>void>(()=>{});
   handled.current=(completed)=>{
     if(completed.payload?.notes){
-      invalidate();player.seek(0);setScore(completed.payload);setHistory({past:[],future:[]});setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");
+      setPublicScore(null);invalidate();player.seek(0);setScore(completed.payload);setHistory({past:[],future:[]});setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");
     } else if(afterJob.current==="audio"||afterJob.current==="video"){
       const purpose=afterJob.current;
       void mediaLink(completed.id,"inline").then(url=>{
@@ -276,7 +362,7 @@ export default function Page(){
     }catch(error){setMessage((error as Error).message);}
   }
   function openProject(item:Project){
-    invalidate();player.seek(0);setProject(item.id);setTitle(item.title);setScore(item.score);setSettings({...defaults,...item.settings});
+    setPublicScore(null);invalidate();player.seek(0);setProject(item.id);setTitle(item.title);setScore(item.score);setSettings({...defaults,...item.settings});
     setHistory({past:[],future:[]});setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");
   }
   function edit(next:Score){invalidate();setHistory(old=>({past:[...old.past.slice(-49),score],future:[]}));setScore(next);}
@@ -346,17 +432,19 @@ export default function Page(){
           <section className="discover artist-section"><div className="section-head"><div><h2>Explore by artist</h2><p>Browse recordings in Apple’s catalog.</p></div></div><div className="quick">{["Ludovico Einaudi","Yiruma","Nina Simone","Ólafur Arnalds"].map(artist=><button key={artist} onClick={()=>search(artist)}><Music2 size={15}/>{artist}</button>)}</div></section>
         </>}
 
-        {page==="explore"&&<section className="inner"><div className="page-head"><div className="eyebrow"><Compass size={14}/> SONG DISCOVERY</div><h1>Explore songs</h1><p>Find songs, artists and albums in the Apple catalog.</p></div>
+        {page==="explore"&&<section className="inner"><div className="page-head"><div className="eyebrow"><Compass size={14}/> SONG DISCOVERY</div><h1>Explore songs</h1><p>Find recordings in Apple Music and MusicBrainz.</p></div>
           <form className="hero-search explore-search" onSubmit={e=>{e.preventDefault();search(term);}}><Search size={20}/><input aria-label="Search catalog" placeholder="Search songs, artists, or albums..." value={term} onChange={e=>{setTerm(e.target.value);setQuery(e.target.value.trim());setVisible(12);setLimit(25);setResults([]);setSearchError("");}}/><button type="submit">Search <ArrowRight size={16}/></button></form>
           <div className="quick">{suggestions.map(s=><button key={s} onClick={()=>search(s)}>{s}</button>)}</div>
-          {pending?<p className="muted" role="status">Searching Apple’s catalog…</p>:searchError?<div className="notice"><p className="error" role="alert">{searchError}</p><AppButton secondary onClick={()=>setSearchAttempt(attempt=>attempt+1)}>Retry search</AppButton></div>:query.length>=2&&results.length===0?<p className="muted">No songs found for “{query}”.</p>:null}
-          {!pending&&results.length>0&&<><div className="catalog-list">{results.slice(0,visible).map(track=><button className="catalog-card" key={track.trackId} onClick={()=>{setSong(track);navigate("song");}}>{track.artworkUrl100?<img src={track.artworkUrl100} alt=""/>:<span className="album-empty"><Music2/></span>}<span><b>{track.trackName}</b><small>{track.artistName}{track.collectionName?" · "+track.collectionName:""}</small></span><span className="muted">{formatTime(track.trackTimeMillis/1000)}</span><ChevronRight size={17}/></button>)}</div>
+          {scoreChoices.length>0&&<section className="panel"><h2>Playable scores</h2><p className="muted">Start a tutorial or download a piano cover without uploading a recording.</p><div className="list">{scoreChoices.map(piece=><div className="list-row" key={piece.id}><Piano size={19}/><div style={{flex:1}}><b>{piece.title}</b><div className="muted">{piece.composer}</div></div><AppButton secondary disabled={loadingPiece!==null} onClick={()=>void openPublicScore(piece)}>{loadingPiece===piece.id?"Opening…":"Open tutorial"} <ArrowRight size={14}/></AppButton></div>)}</div></section>}
+          {pending?<p className="muted" role="status">Searching music catalogs…</p>:searchError?<div className="notice"><p className="error" role="alert">{searchError}</p><AppButton secondary onClick={()=>setSearchAttempt(attempt=>attempt+1)}>Retry search</AppButton></div>:query.length>=2&&results.length===0&&scoreChoices.length===0?<p className="muted">No songs found for “{query}”.</p>:null}
+          {!pending&&results.length>0&&<><p className="muted">Results from {results[0].provider==="apple"?"Apple Music":"MusicBrainz"}</p><div className="catalog-list">{results.slice(0,visible).map(track=><button className="catalog-card" key={track.trackId} onClick={()=>{setSong(track);navigate("song");}}>{track.artworkUrl100?<img src={track.artworkUrl100} alt=""/>:<span className="album-empty"><Music2/></span>}<span><b>{track.trackName}</b><small>{track.artistName}{track.collectionName?" · "+track.collectionName:""}</small></span><span className="muted">{track.trackTimeMillis?formatTime(track.trackTimeMillis/1000):""}</span><ChevronRight size={17}/></button>)}</div>
           {(visible<results.length||results.length>=limit&&limit<75)&&<AppButton secondary onClick={()=>{setVisible(visible+12);if(visible>=results.length)setLimit(Math.min(75,limit+25));}}>Load more <ChevronDown size={16}/></AppButton>}</>}
           {!query&&<div className="panel empty"><Compass/><h2>Discover your next song</h2><AppButton onClick={()=>search("piano")}>Browse piano music <ArrowRight size={15}/></AppButton></div>}
         </section>}
 
         {page==="song"&&<section className="inner">{song?<><button className="text-button" onClick={()=>navigate("explore")}>← Back to Explore</button><div className="song-detail panel">
-          {song.artworkUrl100&&<img src={song.artworkUrl100} alt={song.collectionName||"Album cover"}/>}<div><div className="eyebrow"><Music2 size={13}/> APPLE MUSIC</div><h1>{song.trackName}</h1><p>{song.artistName} {song.collectionName?" · "+song.collectionName:""} · {formatTime(song.trackTimeMillis/1000)}</p><div className="inline"><a className="button secondary" href={song.trackViewUrl} target="_blank" rel="noreferrer">Open in Apple Music <ArrowUpRight size={16}/></a><AppButton onClick={()=>navigate("upload")}><Upload size={16}/> Upload a recording</AppButton></div></div></div>
+          {song.artworkUrl100&&<img src={song.artworkUrl100} alt={song.collectionName||"Album cover"}/>}<div><div className="eyebrow"><Music2 size={13}/> {song.provider==="apple"?"APPLE MUSIC":"MUSICBRAINZ"}</div><h1>{song.trackName}</h1><p>{song.artistName} {song.collectionName?" · "+song.collectionName:""}{song.trackTimeMillis?" · "+formatTime(song.trackTimeMillis/1000):""}</p><div className="inline"><a className="button secondary" href={song.trackViewUrl} target="_blank" rel="noreferrer">Open in {song.provider==="apple"?"Apple Music":"MusicBrainz"} <ArrowUpRight size={16}/></a><AppButton onClick={()=>navigate("upload")}><Upload size={16}/> Upload a recording</AppButton></div></div></div>
+          {publicScoresForTitle(song.trackName).map(piece=><div className="panel" key={piece.id}><h2>Playable score available</h2><p className="muted">Open the public-domain score for {piece.title} to play a tutorial and download a piano cover.</p><AppButton disabled={loadingPiece!==null} onClick={()=>void openPublicScore(piece)}>Open score tutorial <ArrowRight size={14}/></AppButton></div>)}
           {song.previewUrl&&<div className="panel"><h2>Promotional preview</h2><p className="muted">Preview provided by Apple Music. Full recordings require a separate upload that you have permission to use.</p><audio controls preload="none" src={song.previewUrl}/></div>}</>:<div className="panel"><h2>Choose a song in Explore</h2><AppButton onClick={()=>navigate("explore")}>Explore songs</AppButton></div>}</section>}
 
         {page==="upload"&&<section className="inner"><div className="page-head"><div className="eyebrow"><Upload size={14}/> AUDIO TRANSCRIPTION</div><h1>Upload a song</h1><p>{song?"Upload a recording of “"+song.trackName+"” that you have permission to process.":"Turn your own recording into editable piano notes and a falling-note tutorial."}</p></div>
@@ -379,8 +467,9 @@ export default function Page(){
           <label className="check"><input type="checkbox" checked={showKeys} onChange={e=>setShowKeys(e.target.checked)}/> Keyboard</label>
           <label className="check"><input type="checkbox" checked={settings.zoomed} onChange={e=>setVisual("zoomed",e.target.checked)}/> Zoom keyboard</label>
           {loop&&<div className="inline"><label>Loop start<input type="number" min={0} max={loop[1]-.1} step=".1" value={Number(loop[0].toFixed(2))} onChange={e=>setLoop([Math.max(0,Math.min(loop[1]-.1,+e.target.value)),loop[1]])}/></label><label>Loop end<input type="number" min={loop[0]+.1} max={studioDuration} step=".1" value={Number(loop[1].toFixed(2))} onChange={e=>setLoop([loop[0],Math.min(studioDuration,Math.max(loop[0]+.1,+e.target.value))])}/></label></div>}</div></div>}
-          {studioTab==="Tutorial"&&<div className="panel"><h2>Recording analysis</h2><p className="muted">{score===demo?"Afterglow is an original demo composition.":"Basic Pitch detects the notes. Key, chords and hand assignment are estimates. Beginner, Intermediate and Advanced reduce note density by different amounts."}</p>{score.chords&&<div className="quick">{score.chords.map((chord,i)=><button key={i} onClick={()=>player.seek(Math.min(studioDuration,chord.time))}>{formatTime(chord.time)} · {chord.chord}</button>)}</div>}</div>}
-          {(studioTab==="Piano cover"||studioTab==="Export")&&<div className="panel"><h2>{studioTab==="Piano cover"?"Generate Piano Cover":"Download your arrangement"}</h2><p className="muted">Piano audio is synthesized from your arrangement. Transcriptions and covers may still be subject to composition rights.</p>
+          {studioTab==="Tutorial"&&<div className="panel"><h2>{publicScore?"Score edition":"Recording analysis"}</h2><p className="muted">{publicScore?<><span>Public-domain MIDI edition by {publicScore.edition} for the Mutopia Project. </span><a className="text-button" href={"https://www.mutopiaproject.org/cgibin/piece-info.cgi?id="+publicScore.reference} target="_blank" rel="noreferrer">View score source <ArrowUpRight size={14}/></a></>:score===demo?"Afterglow is an original demo composition.":"Basic Pitch detects the notes. Key, chords and hand assignment are estimates. Beginner, Intermediate and Advanced reduce note density by different amounts."}</p>{score.chords&&<div className="quick">{score.chords.map((chord,i)=><button key={i} onClick={()=>player.seek(Math.min(studioDuration,chord.time))}>{formatTime(chord.time)} · {chord.chord}</button>)}</div>}</div>}
+          {publicScore&&(studioTab==="Piano cover"||studioTab==="Export")&&<div className="panel"><h2>Standard piano cover</h2><p className="muted">A ready-to-download performance of the original score with falling notes. Use the export controls below to render your edits.</p><video className="video" controls preload="none" src={"/scores/"+publicScore.id+".mp4"}/><div className="inline export-actions"><a className="button primary" href={"/scores/"+publicScore.id+".mp4"} download><Download size={16}/> Download standard MP4</a><a className="button secondary" href={"/scores/"+publicScore.id+".mid"} download><Download size={16}/> Download original MIDI</a></div></div>}
+          {(studioTab==="Piano cover"||studioTab==="Export")&&<div className="panel"><h2>{studioTab==="Piano cover"?"Generate Piano Cover":"Download your arrangement"}</h2><p className="muted">Piano audio is synthesized from your arrangement. Transcriptions and covers may still be subject to composition rights.</p>{renderService==="offline"&&<p className="notice">Custom rendering needs the processing server. You can still download the interactive tutorial.</p>}
             <div className="studio-controls"><label>Instrument<select value={settings.instrument} onChange={e=>setVisual("instrument",e.target.value)}>{instruments.map(item=><option key={item}>{item}</option>)}</select></label>
             <label>Background<select value={settings.theme} onChange={e=>setVisual("theme",e.target.value)}><option value="gradient">Dark gradient</option><option value="classic">Classic</option><option value="minimal">Minimal black</option>{settings.background&&<option value="custom">Custom image</option>}</select></label><label>Background image<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>void chooseBackground(e.target.files?.[0])}/></label>
             <label>Aspect ratio<select value={settings.aspect} onChange={e=>setVisual("aspect",e.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
