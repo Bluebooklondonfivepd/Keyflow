@@ -1,5 +1,7 @@
+import {cleanPianoNotes} from "./piano-arrangement";
+
 export type Note = {pitch:number; start:number; end:number; velocity:number; hand:"left"|"right"};
-export type Score = {notes:Note[]; bpm:number; key:string; duration:number; chords?:{time:number;chord:string}[]; source?:"browser"};
+export type Score = {notes:Note[]; bpm:number; key:string; duration:number; chords?:{time:number;chord:string}[]; source?:"browser"|"server"};
 export type Settings = {instrument:string; aspect:string; resolution:number; left:string; right:string; theme:string; background:string; title:string; artist:string; branding:boolean; labels:boolean; zoomed:boolean; lead:number; silent:boolean};
 export const defaults: Settings = {instrument:"Grand Piano",aspect:"16:9",resolution:1080,left:"#a777ff",right:"#35dcf1",theme:"gradient",background:"",title:"",artist:"",branding:true,labels:false,zoomed:false,lead:3.2,silent:false};
 const progressions = [[45,52,57,60,64],[41,48,53,57,60],[48,55,60,64,67],[43,50,55,59,62]];
@@ -12,8 +14,9 @@ export const demo: Score = {bpm:96,key:"A minor",duration:40,notes:Array.from({l
     ...motifs[i%4].map((pitch,j):Note=>({pitch,start:base+j*.3125,end:base+j*.3125+.25,velocity:85-j*2,hand:"right"}))];
 }).flat().sort((a,b)=>a.start-b.start)};
 export function arrange(notes:Note[], difficulty:string, hand:string) {
-  const candidates=notes.filter(n=>hand==="both"||n.hand===hand).sort((a,b)=>a.start-b.start);
-  if (difficulty==="Original") return candidates;
+  const source=difficulty==="Piano"?cleanPianoNotes(notes):notes;
+  const candidates=source.filter(n=>hand==="both"||n.hand===hand).sort((a,b)=>a.start-b.start);
+  if (difficulty==="Original"||difficulty==="Piano") return candidates;
   const time = difficulty==="Beginner" ? .16 : difficulty==="Intermediate" ? .09 : .05;
   const limit = difficulty==="Beginner" ? 1 : difficulty==="Intermediate" ? 3 : 5;
   const buckets = new Map<string,Note[]>();

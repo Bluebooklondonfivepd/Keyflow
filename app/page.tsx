@@ -14,7 +14,7 @@ const suggestions=["Interstellar","Ludovico Einaudi","Billie Eilish","Norah Jone
 const instruments=["Grand Piano","Concert Grand","Soft Piano","Bright Piano","Electric Piano","Cinematic Piano"];
 type Song={provider:"apple"|"musicbrainz";trackId:number|string;trackName:string;artistName:string;collectionName?:string;artworkUrl100?:string;previewUrl?:string;trackViewUrl:string;trackTimeMillis?:number};
 type Job={id:string;kind:string;status:string;progress:number;stage:string;error?:string;payload?:Score};
-type Project={id:string;title:string;score:Score;favorite:boolean;date:string;settings?:Settings};
+type Project={id:string;title:string;score:Score;favorite:boolean;date:string;settings?:Settings;difficulty?:string};
 async function catalogResponse(url:string,signal:AbortSignal){
   const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
   if(!response.ok)throw Error("Catalog request failed");
@@ -277,7 +277,7 @@ export default function Page(){
   const handled=useRef<(j:Job)=>void>(()=>{});
   handled.current=(completed)=>{
     if(completed.payload?.notes){
-      setPublicScore(null);invalidate();player.seek(0);setScore(completed.payload);setHistory({past:[],future:[]});setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");
+      setPublicScore(null);invalidate();player.seek(0);setScore({...completed.payload,source:completed.payload.source??"server"});setHistory({past:[],future:[]});setDifficulty("Piano");setHand("both");setStudioTab("Tutorial");navigate("studio");
     } else if(afterJob.current==="audio"||afterJob.current==="video"){
       const purpose=afterJob.current;
       void mediaLink(completed.id,"inline").then(url=>{
@@ -365,7 +365,7 @@ export default function Page(){
   async function save(){
     const id=project||crypto.randomUUID();
     try{
-      await store({id,title,score,favorite:projects.find(p=>p.id===id)?.favorite||false,date:projects.find(p=>p.id===id)?.date||new Date().toISOString(),settings});
+      await store({id,title,score,favorite:projects.find(p=>p.id===id)?.favorite||false,date:projects.find(p=>p.id===id)?.date||new Date().toISOString(),settings,difficulty});
       setProject(id);setMessage("Saved to My Tutorials.");
     }catch(error){setMessage((error as Error).message);}
   }
@@ -379,7 +379,7 @@ export default function Page(){
   }
   function openProject(item:Project){
     setPublicScore(null);invalidate();player.seek(0);setProject(item.id);setTitle(item.title);setScore(item.score);setSettings({...defaults,...item.settings});
-    setHistory({past:[],future:[]});setDifficulty("Original");setHand("both");setStudioTab("Tutorial");navigate("studio");
+    setHistory({past:[],future:[]});setDifficulty(item.difficulty??(item.score.source?"Piano":"Original"));setHand("both");setStudioTab("Tutorial");navigate("studio");
   }
   function edit(next:Score){invalidate();setHistory(old=>({past:[...old.past.slice(-49),score],future:[]}));setScore(next);}
   function undo(){
@@ -477,13 +477,15 @@ export default function Page(){
           <div className="tabs">{["Tutorial","Piano roll","Piano cover","Export"].map(tab=><button key={tab} className={tab===studioTab?"selected":""} onClick={()=>setStudioTab(tab)}>{tab}</button>)}</div>
           {(studioTab==="Tutorial"||studioTab==="Piano roll")&&<div className="panel studio-screen">{studioTab==="Tutorial"?<div className="studio-canvas"><Visualizer notes={arranged} settings={settings} clock={player.clock} playing={player.playing} wide showKeys={showKeys}/></div>:<Editor score={score} time={player.time} onEdit={edit} onSeek={player.seek} onUndo={undo} onRedo={redo} canUndo={history.past.length>0} canRedo={history.future.length>0}/>}
           <div className="transport"><button className="icon" aria-label="Restart" title="Restart" onClick={()=>player.seek(0)}><SkipBack size={18}/></button><button className="demo-play" onClick={()=>void player.play().catch(e=>setMessage(e.message))} aria-label={player.playing?"Pause":"Play"}>{player.playing?<Pause size={17}/>:<Play size={17}/>}</button><button className="icon" title="Stop" aria-label="Stop" onClick={()=>{player.pause();player.seek(0);}}><Square size={15}/></button><span>{formatTime(player.time)}</span><input aria-label="Seek" type="range" min="0" max={studioDuration} step=".01" value={player.time} onChange={e=>player.seek(Number(e.target.value))}/><span>{formatTime(studioDuration)}</span><Volume2 size={17}/><input className="volume" aria-label="Volume" type="range" min="0" max="1" step=".01" value={volume} onChange={e=>setVolume(+e.target.value)}/></div><div className="studio-controls">
-          <label>Arrangement<select value={difficulty} onChange={e=>{invalidate();setDifficulty(e.target.value);}}>{["Original","Beginner","Intermediate","Advanced"].map(item=><option key={item}>{item}</option>)}</select></label>
+          <label>Arrangement<select value={difficulty} onChange={e=>{invalidate();setDifficulty(e.target.value);}}>{["Piano","Original","Beginner","Intermediate","Advanced"].map(item=><option key={item}>{item}</option>)}</select></label>
           <label>Hands<select value={hand} onChange={e=>{invalidate();setHand(e.target.value);}}><option value="both">Both hands</option><option value="left">Left hand</option><option value="right">Right hand</option></select></label>
           <label>Playback speed<select value={speed} onChange={e=>{player.pause();setSpeed(+e.target.value);}}>{[.25,.5,.75,1,1.25,1.5,2].map(s=><option value={s} key={s}>{s}×</option>)}</select></label>
           <button className={"button secondary "+(loop?"selected":"")} onClick={()=>setLoop(loop?null:[Math.min(player.time,Math.max(0,studioDuration-1)),Math.min(studioDuration,player.time+8)])}><Repeat2 size={16}/> {loop?"Clear loop":"Loop section"}</button>
           <label className="check"><input type="checkbox" checked={showKeys} onChange={e=>setShowKeys(e.target.checked)}/> Keyboard</label>
           <label className="check"><input type="checkbox" checked={settings.zoomed} onChange={e=>setVisual("zoomed",e.target.checked)}/> Zoom keyboard</label>
           {loop&&<div className="inline"><label>Loop start<input type="number" min={0} max={loop[1]-.1} step=".1" value={Number(loop[0].toFixed(2))} onChange={e=>setLoop([Math.max(0,Math.min(loop[1]-.1,+e.target.value)),loop[1]])}/></label><label>Loop end<input type="number" min={loop[0]+.1} max={studioDuration} step=".1" value={Number(loop[1].toFixed(2))} onChange={e=>setLoop([loop[0],Math.min(studioDuration,Math.max(loop[0]+.1,+e.target.value))])}/></label></div>}</div></div>}
+          {studioTab==="Piano roll"&&difficulty==="Piano"&&<p className="muted">The piano roll edits the detected notes. Piano mode applies cleanup during playback and export.</p>}
+          {studioTab==="Tutorial"&&difficulty==="Piano"&&<p className="muted">Piano mode reduces weak overtones and crowded chords while keeping the original timing. Choose Original to compare all detected notes.</p>}
           {studioTab==="Tutorial"&&<div className="panel"><h2>{publicScore?"Score edition":"Recording analysis"}</h2><p className="muted">{publicScore?<><span>Public-domain MIDI edition by {publicScore.edition} for the Mutopia Project. </span><a className="text-button" href={"https://www.mutopiaproject.org/cgibin/piece-info.cgi?id="+publicScore.reference} target="_blank" rel="noreferrer">View score source <ArrowUpRight size={14}/></a><a className="text-button" href={"/scores/"+publicScore.id+".mid"} download>Download original MIDI <Download size={14}/></a></>:score===demo?"Afterglow is an original demo composition.":score.source==="browser"?"Basic Pitch estimated pitches, timing and velocity from the recording. Open the piano roll to correct any notes.":"Basic Pitch detects the notes. Key, chords and hand assignment are estimates. Beginner, Intermediate and Advanced reduce note density by different amounts."}</p>{score.chords&&<div className="quick">{score.chords.map((chord,i)=><button key={i} onClick={()=>player.seek(Math.min(studioDuration,chord.time))}>{formatTime(chord.time)} · {chord.chord}</button>)}</div>}</div>}
           {publicScore?.cover&&(studioTab==="Piano cover"||studioTab==="Export")&&<div className="panel"><h2>Standard piano cover</h2><p className="muted">A ready-to-download performance of the original score with falling notes. Use the export controls below to render your edits.</p><video className="video" controls preload="none" src={"/scores/"+publicScore.id+".mp4"}/><div className="inline export-actions"><a className="button primary" href={"/scores/"+publicScore.id+".mp4"} download><Download size={16}/> Download standard MP4</a><a className="button secondary" href={"/scores/"+publicScore.id+".mid"} download><Download size={16}/> Download original MIDI</a></div></div>}
           {(studioTab==="Piano cover"||studioTab==="Export")&&<div className="panel"><h2>{studioTab==="Piano cover"?"Generate Piano Cover":"Download your arrangement"}</h2><p className="muted">Piano audio is synthesized from your arrangement. Transcriptions and covers may still be subject to composition rights.</p>{renderService==="offline"&&<p className="notice">Custom rendering needs the processing server. You can still download the interactive tutorial or MIDI.</p>}
