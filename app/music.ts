@@ -1,5 +1,5 @@
 export type Note = {pitch:number; start:number; end:number; velocity:number; hand:"left"|"right"};
-export type Score = {notes:Note[]; bpm:number; key:string; duration:number; chords?:{time:number;chord:string}[]};
+export type Score = {notes:Note[]; bpm:number; key:string; duration:number; chords?:{time:number;chord:string}[]; source?:"browser"};
 export type Settings = {instrument:string; aspect:string; resolution:number; left:string; right:string; theme:string; background:string; title:string; artist:string; branding:boolean; labels:boolean; zoomed:boolean; lead:number; silent:boolean};
 export const defaults: Settings = {instrument:"Grand Piano",aspect:"16:9",resolution:1080,left:"#a777ff",right:"#35dcf1",theme:"gradient",background:"",title:"",artist:"",branding:true,labels:false,zoomed:false,lead:3.2,silent:false};
 const progressions = [[45,52,57,60,64],[41,48,53,57,60],[48,55,60,64,67],[43,50,55,59,62]];

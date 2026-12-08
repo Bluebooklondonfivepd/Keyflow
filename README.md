@@ -27,19 +27,25 @@ Try the bundled original composition, Afterglow, from the homepage. For transcri
 2. In Cloudflare **Workers & Pages**, import the GitHub repository as a **Worker**. Use the repository root, build command `npm run build`, and deploy command `npx wrangler deploy`. Set the build variable `NEXT_PUBLIC_API_URL` to the backend HTTPS origin. See [.env.example](.env.example).
 3. Deploy and try an upload and export in a fresh browser on the final studio domain.
 
-Cloudflare serves the static Next.js frontend and proxies Apple discovery at `/catalog`. If the proxy fails, the browser tries Apple directly. MusicBrainz supplies recording metadata when Apple fails or returns no matches. Basic Pitch inference, FluidSynth and FFmpeg run in the Linux container. Use a licensed SoundFont and verify its redistribution terms before packaging a replacement. The bundled deployment configuration uses Debian's FluidR3 GM package.
+Cloudflare serves the static Next.js frontend and proxies Apple discovery at `/catalog`. If the proxy fails, the browser tries Apple directly. MusicBrainz supplies recording metadata when Apple fails or returns no matches. Basic Pitch can transcribe recordings in the browser using Spotify’s bundled ONNX model when the processing API is unavailable. This keeps the audio on the device and supports MIDI and interactive HTML downloads. The Linux container provides server transcription with key and tempo analysis plus FluidSynth and FFmpeg for custom audio and video exports. Use a licensed SoundFont and verify its redistribution terms before packaging a replacement. The bundled deployment configuration uses Debian's FluidR3 GM package.
 
-If the upload screen says the processing server is unavailable, open `/health` on the backend hostname. It should return `{"ok":true}`. Use that backend origin for `NEXT_PUBLIC_API_URL` in the Cloudflare build settings, set `APP_ORIGINS` on the backend to the studio origin, then redeploy. The public Worker URL by itself serves the website and catalog search.
+To enable server-side processing, open `/health` on the backend hostname. It should return `{"ok":true}`. Use that backend origin for `NEXT_PUBLIC_API_URL` in the Cloudflare build settings, set `APP_ORIGINS` on the backend to the studio origin, then redeploy. The standalone Worker also serves the browser transcription model.
 
 ## Playable scores in Explore
 
-Search for Für Elise, Gymnopédie No. 1, or Prelude in C major to open an editable tutorial without audio. Each piece includes the original MIDI and a ready-to-download 540p MP4 cover with synthesized piano. Custom exports use the processing service. Catalog-only entries need a recording you have permission to process.
+Explore includes nine public-domain scores that open as editable tutorials without audio. Every score includes its original MIDI. Für Elise, Gymnopédie No. 1, and Prelude in C major also include ready-to-download 540p MP4 covers. Custom MP4 exports use the processing service. Catalog-only entries need a recording you have permission to process.
 
 The bundled MIDI editions are in the public domain and come from the Mutopia Project. KeyFlow converted the MIDI into timestamped note events and synthesized the cover soundtrack.
 
 - Für Elise, Ludwig van Beethoven. Edition by Stelios Samelis. [Mutopia score 931](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=931)
 - Gymnopédie No. 1, Erik Satie. Edition by Evin Robertson. [Mutopia score 37](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=37)
 - Prelude in C major, BWV 846, Johann Sebastian Bach. Edition by Tobias Erbsland. [Mutopia score 5](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=5)
+
+- Clair de Lune and Arabesque No. 1, Claude Debussy. Editions by Keith OHara. [Clair de Lune](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1778) · [Arabesque No. 1](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1777)
+- Rondo alla Turca, Wolfgang Amadeus Mozart. Edition by Rune Zedeler and Chris Sawer. [Mutopia score 108](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=108)
+- Prelude in E minor, Frédéric Chopin. Edition by Magnus Lewis-Smith. [Mutopia score 468](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=468)
+- Prelude in C minor, Johann Sebastian Bach. Edition by Davide Castellone. [Mutopia score 550](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=550)
+- Gymnopédie No. 2, Erik Satie. Edition by Evin Robertson. [Mutopia score 38](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=38)
 
 ## Jobs and retention
 
